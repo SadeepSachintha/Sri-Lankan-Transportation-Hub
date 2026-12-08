@@ -92,85 +92,26 @@ LankaTransit is crafted with a modern, glassmorphic dark theme, leveraging rich 
 
 To connect the application to your own Supabase project and enable authentication and security rules, execute the following steps:
 
-### 1. Execute Schema & Policies SQL
-Open the **SQL Editor** in your Supabase Dashboard and run the following script:
+### 1. Execute Schema & Hardened RLS Migration SQL
+Open the **SQL Editor** in your Supabase Dashboard and run the full migration script at [`supabase/migrations/20261208000000_security_hardening_rls.sql`](supabase/migrations/20261208000000_security_hardening_rls.sql).
 
-```sql
--- Create bookings table
-CREATE TABLE IF NOT EXISTS bookings (
-  id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  passenger_name text NOT NULL,
-  origin text NOT NULL,
-  destination text NOT NULL,
-  travel_date text NOT NULL,
-  seats text[] NOT NULL,
-  vehicle_name text NOT NULL,
-  cabin_class text NOT NULL,
-  total_fare integer NOT NULL,
-  created_at timestamptz DEFAULT now()
-);
+It provisions:
+- `public.bookings`, `public.route_status`, and `public.operators` with `CHECK` constraints for fares, dates, seat counts, and statuses.
+- Forced Row Level Security (`ENABLE ROW LEVEL SECURITY` + `FORCE ROW LEVEL SECURITY`) on every public table.
+- Least-privilege policies restricting booking reads/mutations and route status updates to verified operators via `public.is_operator()`.
+- Hardened `SECURITY DEFINER` RPCs (`SET search_path = public, pg_temp`) for `get_booking_by_id`, `cancel_booking_by_id`, `get_occupied_seats`, and `create_guest_booking`.
 
--- Create route_status table
-CREATE TABLE IF NOT EXISTS route_status (
-  route_name text PRIMARY KEY,
-  status text NOT NULL DEFAULT 'Active',
-  reason text DEFAULT '',
-  updated_at timestamptz DEFAULT now()
-);
-
--- Seed initial status configurations
-INSERT INTO route_status (route_name, status, reason) VALUES
-  ('Main Line', 'Suspended', 'Ditwa Landslide block at Rambukkana'),
-  ('Coastal Line', 'Active', ''),
-  ('Northern Line', 'Active', '')
-ON CONFLICT (route_name) DO UPDATE 
-SET status = EXCLUDED.status, reason = EXCLUDED.reason;
-
--- Define guest RPC function to query a single booking safely
-CREATE OR REPLACE FUNCTION get_booking_by_id(booking_id uuid)
-RETURNS SETOF bookings
-LANGUAGE sql
-SECURITY DEFINER
-AS $$
-  SELECT * FROM bookings WHERE id = booking_id;
-$$;
-
--- Define guest RPC function to cancel a booking safely
-CREATE OR REPLACE FUNCTION cancel_booking_by_id(booking_id uuid)
-RETURNS boolean
-LANGUAGE plpgsql
-SECURITY DEFINER
-AS $$
-BEGIN
-  DELETE FROM bookings WHERE id = booking_id;
-  RETURN FOUND;
-END;
-$$;
-
--- Enable Row Level Security (RLS)
-ALTER TABLE bookings ENABLE ROW LEVEL SECURITY;
-ALTER TABLE route_status ENABLE ROW LEVEL SECURITY;
-
--- Configure Bookings policies
-CREATE POLICY "Allow authenticated read/write bookings" ON bookings 
-  FOR ALL TO authenticated USING (true) WITH CHECK (true);
-
-CREATE POLICY "Allow guest insert bookings" ON bookings 
-  FOR INSERT TO anon WITH CHECK (true);
-
--- Configure Route Status policies
-CREATE POLICY "Allow public read access" ON route_status 
-  FOR SELECT USING (true);
-
-CREATE POLICY "Allow authenticated write access" ON route_status 
-  FOR ALL TO authenticated USING (true) WITH CHECK (true);
-```
-
-### 2. Create an Admin Operator Account
+### 2. Create & Authorize an Admin Operator Account
 1. In the Supabase Dashboard, navigate to **Authentication** ➔ **Users**.
 2. Click **Add user** ➔ **Create user**.
-3. Provide the operator's email (e.g., `operator@lankatransit.lk`) and a password, then save.
-4. You can now use these credentials to sign in via the **Admin Panel** tab on the web interface!
+3. Provide the operator's email (e.g., `operator@lankatransit.lk`) and a strong password, then save.
+4. Grant the operator role in the **SQL Editor** (required by RLS):
+   ```sql
+   INSERT INTO public.operators (user_id)
+   SELECT id FROM auth.users WHERE email = 'operator@lankatransit.lk'
+   ON CONFLICT (user_id) DO NOTHING;
+   ```
+5. You can now use these credentials to sign in via the **Admin Panel** tab on the web interface!
 
 ---
 

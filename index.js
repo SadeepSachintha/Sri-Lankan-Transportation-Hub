@@ -403,12 +403,53 @@ function getUpcomingArrivals(stationName) {
   return arrivals;
 }
 
+// Security helpers for XSS prevention, input allowlisting, and simulation gating
+function escapeHTML(value) {
+  if (value === null || value === undefined) return "";
+  return String(value)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function sanitizeStatusType(type) {
+  const allowed = new Set(["info", "alert", "delay", "success"]);
+  return allowed.has(type) ? type : "info";
+}
+
+function isSafeHexColor(color) {
+  return typeof color === "string" && /^#[0-9a-fA-F]{3,8}$/.test(color) ? color : "#00e5ff";
+}
+
+function isLocalSimulationAllowed() {
+  const host = window.location.hostname;
+  return (
+    window.location.protocol === "file:" ||
+    host === "localhost" ||
+    host === "127.0.0.1" ||
+    host === "[::1]"
+  );
+}
+
+function safeParseLocalArray(key) {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(key) || "[]");
+    return Array.isArray(parsed) ? parsed : [];
+  } catch (err) {
+    return [];
+  }
+}
+
 // Generate HTML content for the station marker Leaflet popup
 function getStationPopupHTML(stationName, lineColor) {
+  const safeStationName = escapeHTML(stationName);
+  const safeLineColor = isSafeHexColor(lineColor);
   const station = STATIONS[stationName];
-  if (!station) return `<strong>${stationName}</strong>`;
+  if (!station) return `<strong>${safeStationName}</strong>`;
 
-  const code = station.code || "STN";
+  const code = escapeHTML(station.code || "STN");
   
   // Facilities
   const facilities = STATION_FACILITIES[stationName] || [
@@ -416,11 +457,15 @@ function getStationPopupHTML(stationName, lineColor) {
     { icon: "fa-restroom", label: "Restrooms" }
   ];
   
-  const facilitiesHTML = facilities.map(f => `
-    <span class="facility-badge" title="${f.label}">
-      <i class="fa-solid ${f.icon}"></i> ${f.label}
+  const facilitiesHTML = facilities.map(f => {
+    const safeLabel = escapeHTML(f.label);
+    const safeIcon = escapeHTML(f.icon);
+    return `
+    <span class="facility-badge" title="${safeLabel}">
+      <i class="fa-solid ${safeIcon}"></i> ${safeLabel}
     </span>
-  `).join('');
+  `;
+  }).join('');
 
   // Upcoming Arrivals
   const upcoming = getUpcomingArrivals(stationName);
@@ -441,7 +486,7 @@ function getStationPopupHTML(stationName, lineColor) {
         statusClass = "status-suspended";
       }
 
-      const delayText = item.journey.delay > 0 ? ` (+${item.journey.delay}m)` : "";
+      const delayText = item.journey.delay > 0 ? ` (+${Number(item.journey.delay)}m)` : "";
       const displayStatus = item.journey.status === "Suspended" ? "Suspended" : (item.journey.status === "Delayed" ? `Delayed${delayText}` : "On Time");
 
       // Use estimated time if delayed, N/A if suspended, else scheduled time
@@ -452,13 +497,13 @@ function getStationPopupHTML(stationName, lineColor) {
           <div class="arrival-vehicle ${vehicleClass}">
             <i class="fa-solid ${iconClass}"></i>
             <div class="vehicle-info">
-              <span class="vehicle-name">${item.journey.name}</span>
-              <span class="vehicle-route">to ${item.journey.dest}</span>
+              <span class="vehicle-name">${escapeHTML(item.journey.name)}</span>
+              <span class="vehicle-route">to ${escapeHTML(item.journey.dest)}</span>
             </div>
           </div>
           <div class="arrival-time-status">
-            <span class="arrival-time">${timeToDisplay}</span>
-            <span class="arrival-status ${statusClass}">${displayStatus}</span>
+            <span class="arrival-time">${escapeHTML(timeToDisplay)}</span>
+            <span class="arrival-status ${statusClass}">${escapeHTML(displayStatus)}</span>
           </div>
         </div>
       `;
@@ -469,9 +514,9 @@ function getStationPopupHTML(stationName, lineColor) {
     <div class="station-popup-card">
       <div class="station-popup-header">
         <div class="station-title-row">
-          <i class="fa-solid fa-train-subway popup-station-icon" style="color: ${lineColor};"></i>
+          <i class="fa-solid fa-train-subway popup-station-icon" style="color: ${safeLineColor};"></i>
           <div>
-            <h4 class="popup-station-name">${stationName}</h4>
+            <h4 class="popup-station-name">${safeStationName}</h4>
             <span class="popup-station-code">Station Code: ${code}</span>
           </div>
         </div>
@@ -769,6 +814,7 @@ function initSearchEngine() {
         
         const isSuspended = journey.status === "Suspended";
         
+        const safeId = escapeHTML(journey.id);
         const card = document.createElement("div");
         card.className = "glass-card result-card connection-result";
         card.innerHTML = `
@@ -776,34 +822,34 @@ function initSearchEngine() {
             <i class="${iconClass}"></i>
           </div>
           <div class="result-main-details">
-            <span class="result-vehicle-name">${journey.leg1.name} ➔ ${journey.leg2.name}</span>
-            <span class="result-route-line">${typeLabel} • Hub: ${journey.transferHub} (${journey.transferWaitMins}m wait)</span>
+            <span class="result-vehicle-name">${escapeHTML(journey.leg1.name)} ➔ ${escapeHTML(journey.leg2.name)}</span>
+            <span class="result-route-line">${escapeHTML(typeLabel)} • Hub: ${escapeHTML(journey.transferHub)} (${Number(journey.transferWaitMins)}m wait)</span>
           </div>
           <div class="result-schedule-times">
             <div class="time-row">
               <i class="fa-regular fa-clock text-muted"></i>
-              <strong>${journey.departure}</strong>
-              <span class="station-label">(${journey.origin})</span>
+              <strong>${escapeHTML(journey.departure)}</strong>
+              <span class="station-label">(${escapeHTML(journey.origin)})</span>
             </div>
             <div class="time-row">
               <i class="fa-solid fa-flag-checkered text-muted"></i>
-              <strong>${journey.arrival}</strong>
-              <span class="station-label">(${journey.dest})</span>
+              <strong>${escapeHTML(journey.arrival)}</strong>
+              <span class="station-label">(${escapeHTML(journey.dest)})</span>
             </div>
           </div>
           <div class="result-price-info">
-            <span class="price-text">Rs. ${journey.price}</span>
+            <span class="price-text">Rs. ${Number(journey.price)}</span>
             <span class="price-desc">Total Fare (2 Legs)</span>
-            <span class="status-pill ${statusClass}">${journey.status}</span>
+            <span class="status-pill ${statusClass}">${escapeHTML(journey.status)}</span>
           </div>
           <div class="result-actions">
-            <button class="btn btn-outline btn-sm btn-track-connection" data-id="${journey.id}" ${isSuspended ? 'disabled' : ''}>
+            <button class="btn btn-outline btn-sm btn-track-connection" data-id="${safeId}" ${isSuspended ? 'disabled' : ''}>
               <i class="fa-solid fa-map-location-dot"></i> Track
             </button>
-            <button class="btn btn-primary btn-sm btn-book-connection" data-id="${journey.id}" ${isSuspended ? 'disabled' : ''}>
+            <button class="btn btn-primary btn-sm btn-book-connection" data-id="${safeId}" ${isSuspended ? 'disabled' : ''}>
               <i class="fa-solid fa-ticket"></i> Book
             </button>
-            <button class="btn btn-outline btn-sm btn-book-official-connection" data-id="${journey.id}" ${isSuspended ? 'disabled' : ''}>
+            <button class="btn btn-outline btn-sm btn-book-official-connection" data-id="${safeId}" ${isSuspended ? 'disabled' : ''}>
               <i class="fa-solid fa-arrow-up-right-from-square"></i> Official
             </button>
           </div>
@@ -819,44 +865,45 @@ function initSearchEngine() {
       if (journey.status === "Delayed") statusClass = "status-delayed";
       else if (journey.status === "Suspended") statusClass = "status-suspended";
       
-      const statusDelay = journey.delay > 0 ? ` (+${journey.delay}m)` : "";
+      const statusDelay = journey.delay > 0 ? ` (+${Number(journey.delay)}m)` : "";
       const isSuspended = journey.status === "Suspended";
+      const safeId = escapeHTML(journey.id);
 
       const card = document.createElement("div");
-      card.className = `glass-card result-card ${journey.type}-result`;
+      card.className = `glass-card result-card ${journey.type === "train" ? "train" : "bus"}-result`;
       card.innerHTML = `
         <div class="result-type-icon">
           <i class="fa-solid ${iconClass}"></i>
         </div>
         <div class="result-main-details">
-          <span class="result-vehicle-name">${journey.name}</span>
-          <span class="result-route-line">${typeLabel} • Code: ${journey.id} • ${journey.class}</span>
+          <span class="result-vehicle-name">${escapeHTML(journey.name)}</span>
+          <span class="result-route-line">${escapeHTML(typeLabel)} • Code: ${safeId} • ${escapeHTML(journey.class)}</span>
         </div>
         <div class="result-schedule-times">
           <div class="time-row">
             <i class="fa-regular fa-clock text-muted"></i>
-            <strong>${journey.departure}</strong>
-            <span class="station-label">(${journey.origin})</span>
+            <strong>${escapeHTML(journey.departure)}</strong>
+            <span class="station-label">(${escapeHTML(journey.origin)})</span>
           </div>
           <div class="time-row">
             <i class="fa-solid fa-flag-checkered text-muted"></i>
-            <strong>${journey.arrival}</strong>
-            <span class="station-label">(${journey.dest})</span>
+            <strong>${escapeHTML(journey.arrival)}</strong>
+            <span class="station-label">(${escapeHTML(journey.dest)})</span>
           </div>
         </div>
         <div class="result-price-info">
-          <span class="price-text">Rs. ${journey.price}</span>
+          <span class="price-text">Rs. ${Number(journey.price)}</span>
           <span class="price-desc">Base Fare • Class Details</span>
-          <span class="status-pill ${statusClass}">${journey.status}${statusDelay}</span>
+          <span class="status-pill ${statusClass}">${escapeHTML(journey.status)}${escapeHTML(statusDelay)}</span>
         </div>
         <div class="result-actions">
-          <button class="btn btn-outline btn-sm ${isSuspended ? '' : 'btn-track-this'}" data-id="${journey.id}" ${isSuspended ? 'disabled' : ''}>
+          <button class="btn btn-outline btn-sm ${isSuspended ? '' : 'btn-track-this'}" data-id="${safeId}" ${isSuspended ? 'disabled' : ''}>
             <i class="fa-solid ${isSuspended ? 'fa-ban' : 'fa-map-location-dot'}"></i> ${isSuspended ? 'Suspended' : 'Track'}
           </button>
-          <button class="btn btn-primary btn-sm ${isSuspended ? '' : 'btn-book-this'}" data-id="${journey.id}" ${isSuspended ? 'disabled' : ''}>
+          <button class="btn btn-primary btn-sm ${isSuspended ? '' : 'btn-book-this'}" data-id="${safeId}" ${isSuspended ? 'disabled' : ''}>
             <i class="fa-solid ${isSuspended ? 'fa-ban' : 'fa-ticket'}"></i> ${isSuspended ? 'Suspended' : 'Book'}
           </button>
-          <button class="btn btn-outline btn-sm ${isSuspended ? '' : 'btn-book-official-search'}" data-id="${journey.id}" ${isSuspended ? 'disabled' : ''}>
+          <button class="btn btn-outline btn-sm ${isSuspended ? '' : 'btn-book-official-search'}" data-id="${safeId}" ${isSuspended ? 'disabled' : ''}>
             <i class="fa-solid fa-arrow-up-right-from-square"></i> Official
           </button>
         </div>
@@ -928,7 +975,9 @@ function initSearchEngine() {
   const clearRecentBtn = document.getElementById("clear-recent-btn");
 
   function renderRecentChips() {
-    const recents = JSON.parse(localStorage.getItem("lankatransit_recents") || "[]");
+    const recents = safeParseLocalArray("lankatransit_recents").filter(
+      r => r && typeof r === "object" && typeof r.origin === "string" && typeof r.dest === "string"
+    );
     recentChipsContainer.innerHTML = "";
 
     if (recents.length === 0) {
@@ -951,13 +1000,13 @@ function initSearchEngine() {
 
       chip.innerHTML = `
         <i class="${iconClass}"></i>
-        <span>${search.origin} to ${search.dest}</span>
+        <span>${escapeHTML(search.origin)} to ${escapeHTML(search.dest)}</span>
       `;
 
       chip.addEventListener("click", () => {
         originSelect.value = search.origin;
         destSelect.value = search.dest;
-        document.getElementById("transport-type").value = search.type;
+        document.getElementById("transport-type").value = ["all", "train", "bus"].includes(search.type) ? search.type : "all";
         
         // Trigger submit
         searchForm.dispatchEvent(new Event("submit"));
@@ -968,7 +1017,7 @@ function initSearchEngine() {
   }
 
   function addRecentSearch(origin, dest, type) {
-    let recents = JSON.parse(localStorage.getItem("lankatransit_recents") || "[]");
+    let recents = safeParseLocalArray("lankatransit_recents");
     
     // Remove duplicate
     recents = recents.filter(r => !(r.origin === origin && r.dest === dest && r.type === type));
@@ -1078,9 +1127,7 @@ function updateMapTiles() {
     ? "https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png"
     : "https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png";
 
-  const attribution = isLight
-    ? '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>'
-    : '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>';
+  const attribution = '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions" target="_blank" rel="noopener noreferrer">CARTO</a>';
 
   L.tileLayer(tileUrl, { attribution, maxZoom: 19 }).addTo(map);
 }
@@ -1173,10 +1220,10 @@ function loadTrackerRoute() {
             if (isHub) {
               return `
                 <div class="transfer-node-popup">
-                  <span class="transfer-title"><i class="fa-solid fa-circle-nodes" style="color: #ffc107;"></i> Transfer Hub: ${stopName}</span>
-                  <span class="transfer-pill">Layover: ${currentTrackerConnection.transferWaitMins} mins</span>
-                  <span class="transfer-body">Arrive via ${leg1.name} at ${currentTrackerConnection.transferTimeStr}</span>
-                  <span class="transfer-body">Depart via ${leg2.name} at ${leg2.departure}</span>
+                  <span class="transfer-title"><i class="fa-solid fa-circle-nodes" style="color: #ffc107;"></i> Transfer Hub: ${escapeHTML(stopName)}</span>
+                  <span class="transfer-pill">Layover: ${Number(currentTrackerConnection.transferWaitMins)} mins</span>
+                  <span class="transfer-body">Arrive via ${escapeHTML(leg1.name)} at ${escapeHTML(currentTrackerConnection.transferTimeStr)}</span>
+                  <span class="transfer-body">Depart via ${escapeHTML(leg2.name)} at ${escapeHTML(leg2.departure)}</span>
                 </div>
               `;
             }
@@ -1221,8 +1268,8 @@ function loadTrackerRoute() {
     const p1 = interpolatePosition(coords1, trackerProgress < 0.5 ? trackerProgress * 2.0 : 1.0);
     const p2 = interpolatePosition(coords2, trackerProgress >= 0.5 ? (trackerProgress - 0.5) * 2.0 : 0.0);
 
-    const marker1 = L.marker(p1, { icon: icon1 }).addTo(map).bindPopup(`<strong>${leg1.name} (Leg 1)</strong><br>Status: ${leg1.status}`);
-    const marker2 = L.marker(p2, { icon: icon2 }).addTo(map).bindPopup(`<strong>${leg2.name} (Leg 2)</strong><br>Status: ${leg2.status}`);
+    const marker1 = L.marker(p1, { icon: icon1 }).addTo(map).bindPopup(`<strong>${escapeHTML(leg1.name)} (Leg 1)</strong><br>Status: ${escapeHTML(leg1.status)}`);
+    const marker2 = L.marker(p2, { icon: icon2 }).addTo(map).bindPopup(`<strong>${escapeHTML(leg2.name)} (Leg 2)</strong><br>Status: ${escapeHTML(leg2.status)}`);
 
     trackerVehicleMarkers.push(marker1, marker2);
 
@@ -1303,7 +1350,7 @@ function loadTrackerRoute() {
 
     const startCoords = interpolatePosition(trackCoords, trackerProgress);
     trackerVehicleMarker = L.marker(startCoords, { icon: vehicleIcon }).addTo(map)
-      .bindPopup(`<strong>${currentTrackerVehicle.name} (${currentTrackerVehicle.id})</strong><br>Status: ${currentTrackerVehicle.status}`);
+      .bindPopup(`<strong>${escapeHTML(currentTrackerVehicle.name)} (${escapeHTML(currentTrackerVehicle.id)})</strong><br>Status: ${escapeHTML(currentTrackerVehicle.status)}`);
 
     // Animate tracker loop if not suspended
     if (!isSuspended) {
@@ -1621,28 +1668,48 @@ function initSeatBooking() {
         const originalHTML = bookBtn.innerHTML;
         bookBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Reserving...`;
         
-        const { data, error } = await supabaseClient.from('bookings').insert({
-          journey_id: currentBookingJourney.id,
-          vehicle_name: currentBookingJourney.name,
-          origin: currentBookingJourney.origin,
-          destination: currentBookingJourney.dest,
-          travel_date: travelDate,
-          cabin_class: classSelect.value,
-          seats: selectedSeats,
-          total_fare: total
-        }).select();
+        let bookingUuid = null;
+        const rpcRes = await supabaseClient.rpc('create_guest_booking', {
+          p_journey_id: currentBookingJourney.id,
+          p_vehicle_name: currentBookingJourney.name,
+          p_origin: currentBookingJourney.origin,
+          p_destination: currentBookingJourney.dest,
+          p_travel_date: travelDate,
+          p_cabin_class: classSelect.value,
+          p_seats: selectedSeats,
+          p_total_fare: total,
+          p_passenger_name: 'Guest Explorer'
+        });
 
-        if (error) throw error;
-        
-        if (data && data[0]) {
-          refId = data[0].id;
+        if (rpcRes.error && (rpcRes.error.code === 'PGRST202' || rpcRes.error.code === '42883')) {
+          const { data, error } = await supabaseClient.from('bookings').insert({
+            passenger_name: 'Guest Explorer',
+            journey_id: currentBookingJourney.id,
+            vehicle_name: currentBookingJourney.name,
+            origin: currentBookingJourney.origin,
+            destination: currentBookingJourney.dest,
+            travel_date: travelDate,
+            cabin_class: classSelect.value,
+            seats: selectedSeats,
+            total_fare: total
+          }).select();
+          if (error) throw error;
+          if (data && data[0]) bookingUuid = data[0].id;
+        } else if (rpcRes.error) {
+          throw rpcRes.error;
+        } else if (rpcRes.data) {
+          bookingUuid = typeof rpcRes.data === 'string' ? rpcRes.data : (rpcRes.data[0]?.id || null);
+        }
+
+        if (bookingUuid) {
+          refId = bookingUuid;
         }
 
         // Refresh grid
         await generateSeatGrid();
       } catch (err) {
         console.error("Database reservation failed:", err);
-        showToast("alert", "Failed to save reservation to database. Please make sure the table schema matches and public RLS inserts are allowed.");
+        showToast("alert", "Failed to save reservation to database. Please verify seat availability and try again.");
         bookBtn.disabled = false;
         bookBtn.innerHTML = `<i class="fa-solid fa-circle-check"></i> Book Selected Seats`;
         return;
@@ -1789,19 +1856,33 @@ async function generateSeatGrid() {
   if (supabaseClient) {
     const travelDate = document.getElementById("travel-date").value || new Date().toISOString().split('T')[0];
     try {
-      const { data, error } = await supabaseClient
-        .from('bookings')
-        .select('seats')
-        .eq('journey_id', currentBookingJourney.id)
-        .eq('travel_date', travelDate);
-      
-      if (error) {
-        console.error("Error querying bookings:", error);
-      } else if (data) {
-        data.forEach(booking => {
-          if (Array.isArray(booking.seats)) {
-            booking.seats.forEach(seat => occupiedSeats.add(seat));
-          }
+      const rpcRes = await supabaseClient.rpc('get_occupied_seats', {
+        p_journey_id: currentBookingJourney.id,
+        p_travel_date: travelDate
+      });
+
+      if (rpcRes.error && (rpcRes.error.code === 'PGRST202' || rpcRes.error.code === '42883')) {
+        const { data, error } = await supabaseClient
+          .from('bookings')
+          .select('seats')
+          .eq('journey_id', currentBookingJourney.id)
+          .eq('travel_date', travelDate);
+
+        if (error) {
+          console.error("Error querying bookings:", error);
+        } else if (data) {
+          data.forEach(booking => {
+            if (Array.isArray(booking.seats)) {
+              booking.seats.forEach(seat => occupiedSeats.add(seat));
+            }
+          });
+        }
+      } else if (rpcRes.error) {
+        console.error("Error querying occupied seats:", rpcRes.error);
+      } else if (Array.isArray(rpcRes.data)) {
+        rpcRes.data.forEach(row => {
+          const seatVal = typeof row === "string" ? row : row?.seat;
+          if (seatVal) occupiedSeats.add(seatVal);
         });
       }
     } catch (err) {
@@ -1967,25 +2048,32 @@ function triggerExternalBooking(journey) {
     return;
   }
   
-  const travelDate = document.getElementById("travel-date")?.value || new Date().toISOString().split('T')[0];
+  const rawDate = document.getElementById("travel-date")?.value || "";
+  const travelDate = /^\d{4}-\d{2}-\d{2}$/.test(rawDate) ? rawDate : new Date().toISOString().split('T')[0];
   let url = "";
   
   if (journey.type === "train") {
     // Sri Lanka Railways
-    url = `https://seatreservation.railway.gov.lk/webbooking/search?origin=${encodeURIComponent(journey.origin.toUpperCase())}&destination=${encodeURIComponent(journey.dest.toUpperCase())}&date=${travelDate}&passengers=1`;
+    url = `https://seatreservation.railway.gov.lk/webbooking/search?origin=${encodeURIComponent(journey.origin.toUpperCase())}&destination=${encodeURIComponent(journey.dest.toUpperCase())}&date=${encodeURIComponent(travelDate)}&passengers=1`;
   } else if (journey.type === "bus") {
     const isExpressway = journey.route.toLowerCase().includes("expressway") || journey.route.toLowerCase().includes("highway");
     if (isExpressway) {
       // SLTB booking site
-      url = `https://sltb.seatreservation.lk/search?from=${encodeURIComponent(journey.origin.toLowerCase())}&to=${encodeURIComponent(journey.dest.toLowerCase())}&date=${travelDate}`;
+      url = `https://sltb.seatreservation.lk/search?from=${encodeURIComponent(journey.origin.toLowerCase())}&to=${encodeURIComponent(journey.dest.toLowerCase())}&date=${encodeURIComponent(travelDate)}`;
     } else {
       // Magiya.lk
-      url = `https://magiya.lk/search?origin=${encodeURIComponent(journey.origin)}&destination=${encodeURIComponent(journey.dest)}&date=${travelDate}`;
+      url = `https://magiya.lk/search?origin=${encodeURIComponent(journey.origin)}&destination=${encodeURIComponent(journey.dest)}&date=${encodeURIComponent(travelDate)}`;
     }
   }
-  
-  if (url) {
-    window.open(url, "_blank");
+
+  const allowedOrigins = [
+    "https://seatreservation.railway.gov.lk/",
+    "https://sltb.seatreservation.lk/",
+    "https://magiya.lk/"
+  ];
+
+  if (url && allowedOrigins.some(prefix => url.startsWith(prefix))) {
+    window.open(url, "_blank", "noopener,noreferrer");
     showToast("success", `Redirecting to official ${journey.type === "train" ? "Railways" : "Bus"} booking portal...`);
   } else {
     showToast("alert", "Unable to resolve external booking link.");
@@ -2126,8 +2214,8 @@ function renderCalculatorTimeline(origin, dest) {
 
     node.innerHTML = `
       <div class="timeline-node-info">
-        <span class="timeline-station-name">${getLocalizedStationName(stop)}</span>
-        <span class="timeline-station-code">${stationCode}</span>
+        <span class="timeline-station-name">${escapeHTML(getLocalizedStationName(stop))}</span>
+        <span class="timeline-station-code">${escapeHTML(stationCode)}</span>
       </div>
     `;
     container.appendChild(node);
@@ -2204,7 +2292,7 @@ function initNotifications() {
   const badge = document.getElementById("notif-badge");
 
   // Load read notification IDs from localStorage
-  let readNotifIds = JSON.parse(localStorage.getItem("lankatransit_read_notifs") || "[]");
+  let readNotifIds = safeParseLocalArray("lankatransit_read_notifs");
 
   // Synchronize read states on load
   notifications.forEach(n => {
@@ -2274,26 +2362,27 @@ function initNotifications() {
 
     // Populate notification list
     notifications.forEach(n => {
+      const safeType = sanitizeStatusType(n.type);
       const item = document.createElement("div");
       item.className = `notif-item ${n.isRead ? "" : "unread"}`;
-      item.setAttribute("data-id", n.id);
+      item.setAttribute("data-id", String(n.id || ""));
 
       let iconHtml = "";
-      if (n.type === "delay") {
+      if (safeType === "delay") {
         iconHtml = `<i class="fa-solid fa-clock-rotate-left"></i>`;
-      } else if (n.type === "alert") {
+      } else if (safeType === "alert") {
         iconHtml = `<i class="fa-solid fa-triangle-exclamation"></i>`;
       } else {
         iconHtml = `<i class="fa-solid fa-circle-info"></i>`;
       }
 
       item.innerHTML = `
-        <div class="notif-icon ${n.type}">
+        <div class="notif-icon ${safeType}">
           ${iconHtml}
         </div>
         <div class="notif-info">
-          <span class="notif-message">${n.message}</span>
-          <span class="notif-time">${n.time}</span>
+          <span class="notif-message">${escapeHTML(n.message)}</span>
+          <span class="notif-time">${escapeHTML(n.time)}</span>
         </div>
       `;
 
@@ -2677,6 +2766,7 @@ function handleIncomingRealtimeBooking(newBooking) {
   ) {
     const seatsToLock = Array.isArray(newBooking.seats) ? newBooking.seats : [];
     seatsToLock.forEach(seatId => {
+      if (typeof seatId !== "string" || !/^[A-E](?:[1-9]|10)$/.test(seatId)) return;
       const seatEl = document.querySelector(`.seat[data-seat-id="${seatId}"]`);
       if (seatEl && !seatEl.classList.contains("seat-occupied")) {
         // Deselect if currently selected by the user
@@ -2859,16 +2949,16 @@ function initMyBookingsLookup() {
           return;
         }
 
-        document.getElementById("lookup-origin-code").innerText = STATIONS[booking.origin].code;
+        document.getElementById("lookup-origin-code").innerText = STATIONS[booking.origin]?.code || "STN";
         document.getElementById("lookup-origin-name").innerText = getLocalizedStationName(booking.origin);
-        document.getElementById("lookup-dest-code").innerText = STATIONS[booking.destination].code;
+        document.getElementById("lookup-dest-code").innerText = STATIONS[booking.destination]?.code || "STN";
         document.getElementById("lookup-dest-name").innerText = getLocalizedStationName(booking.destination);
-        document.getElementById("lookup-date-val").innerText = booking.travel_date;
+        document.getElementById("lookup-date-val").innerText = booking.travel_date || "";
         document.getElementById("lookup-time-val").innerText = booking.created_at ? new Date(booking.created_at).toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true }) : "07:00 AM";
-        document.getElementById("lookup-seats-val").innerText = `Car 02 / ${booking.seats.join(", ")}`;
-        document.getElementById("lookup-vehicle-val").innerText = booking.vehicle_name;
+        document.getElementById("lookup-seats-val").innerText = `Car 02 / ${Array.isArray(booking.seats) ? booking.seats.join(", ") : ""}`;
+        document.getElementById("lookup-vehicle-val").innerText = booking.vehicle_name || "";
         document.getElementById("lookup-class-val").innerText = booking.cabin_class === "1st" ? "1st Class Observation" : (booking.cabin_class === "3rd" ? "3rd Class Reserved" : "2nd Class Reserved");
-        document.getElementById("lookup-fare-val").innerText = `Rs. ${booking.total_fare.toLocaleString()}`;
+        document.getElementById("lookup-fare-val").innerText = `Rs. ${Number(booking.total_fare || 0).toLocaleString()}`;
         document.getElementById("lookup-barcode-num").innerText = booking.id;
 
         currentLookupId = booking.id;
@@ -2924,18 +3014,20 @@ function initTicketWallet() {
 
   if (exportBtn) {
     exportBtn.addEventListener("click", () => {
-      const wallet = JSON.parse(localStorage.getItem("lankatransit_wallet_bookings") || "[]");
+      const wallet = safeParseLocalArray("lankatransit_wallet_bookings");
       if (wallet.length === 0) {
         showToast("info", "Your ticket wallet is empty. Nothing to export.");
         return;
       }
-      const dataStr = "data:text/json;charset=utf-8," + encodeURIComponent(JSON.stringify(wallet, null, 2));
+      const blob = new Blob([JSON.stringify(wallet, null, 2)], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
       const downloadAnchor = document.createElement('a');
-      downloadAnchor.setAttribute("href", dataStr);
+      downloadAnchor.setAttribute("href", url);
       downloadAnchor.setAttribute("download", "lankatransit_ticket_wallet_backup.json");
       document.body.appendChild(downloadAnchor);
       downloadAnchor.click();
       downloadAnchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       showToast("success", "Ticket wallet backup downloaded successfully.");
     });
   }
@@ -2948,6 +3040,11 @@ function initTicketWallet() {
     importFile.addEventListener("change", (e) => {
       const file = e.target.files[0];
       if (!file) return;
+      if (file.size > 1024 * 1024) {
+        showToast("alert", "Backup file exceeds 1 MB limit.");
+        importFile.value = "";
+        return;
+      }
 
       const reader = new FileReader();
       reader.onload = function(event) {
@@ -2958,14 +3055,34 @@ function initTicketWallet() {
             return;
           }
           
-          let currentWallet = JSON.parse(localStorage.getItem("lankatransit_wallet_bookings") || "[]");
+          let currentWallet = safeParseLocalArray("lankatransit_wallet_bookings");
           let addedCount = 0;
 
-          importedWallet.forEach(ticket => {
-            if (ticket && ticket.id && !currentWallet.some(t => t.id === ticket.id)) {
-              currentWallet.push(ticket);
-              addedCount++;
-            }
+          importedWallet.forEach(rawTicket => {
+            if (currentWallet.length >= 200) return;
+            if (!rawTicket || typeof rawTicket !== "object" || Array.isArray(rawTicket)) return;
+            if (typeof rawTicket.id !== "string" || !rawTicket.id.trim() || rawTicket.id.length > 80) return;
+            if (currentWallet.some(t => t.id === rawTicket.id)) return;
+
+            const safeSeats = Array.isArray(rawTicket.seats)
+              ? rawTicket.seats.filter(s => typeof s === "string").slice(0, 20)
+              : [];
+            const fareNum = Number(rawTicket.total_fare);
+            const sanitizedTicket = {
+              id: rawTicket.id.trim(),
+              passenger_name: typeof rawTicket.passenger_name === "string" ? rawTicket.passenger_name.slice(0, 120) : "Guest Explorer",
+              journey_id: typeof rawTicket.journey_id === "string" ? rawTicket.journey_id.slice(0, 40) : "",
+              vehicle_name: typeof rawTicket.vehicle_name === "string" ? rawTicket.vehicle_name.slice(0, 120) : "Transit",
+              origin: typeof rawTicket.origin === "string" ? rawTicket.origin.slice(0, 80) : "",
+              destination: typeof rawTicket.destination === "string" ? rawTicket.destination.slice(0, 80) : "",
+              travel_date: typeof rawTicket.travel_date === "string" ? rawTicket.travel_date.slice(0, 20) : "",
+              seats: safeSeats,
+              cabin_class: ["1st", "2nd", "3rd"].includes(rawTicket.cabin_class) ? rawTicket.cabin_class : "2nd",
+              total_fare: Number.isFinite(fareNum) && fareNum >= 0 ? Math.round(fareNum) : 0,
+              created_at: typeof rawTicket.created_at === "string" ? rawTicket.created_at.slice(0, 40) : ""
+            };
+            currentWallet.push(sanitizedTicket);
+            addedCount++;
           });
 
           localStorage.setItem("lankatransit_wallet_bookings", JSON.stringify(currentWallet));
@@ -2984,7 +3101,7 @@ function initTicketWallet() {
 }
 
 function saveTicketToWallet(ticket) {
-  let wallet = JSON.parse(localStorage.getItem("lankatransit_wallet_bookings") || "[]");
+  let wallet = safeParseLocalArray("lankatransit_wallet_bookings");
   if (!wallet.some(t => t.id === ticket.id)) {
     wallet.unshift(ticket);
     localStorage.setItem("lankatransit_wallet_bookings", JSON.stringify(wallet));
@@ -2993,7 +3110,7 @@ function saveTicketToWallet(ticket) {
 }
 
 function removeTicketFromWallet(ticketId) {
-  let wallet = JSON.parse(localStorage.getItem("lankatransit_wallet_bookings") || "[]");
+  let wallet = safeParseLocalArray("lankatransit_wallet_bookings");
   wallet = wallet.filter(t => t.id !== ticketId);
   localStorage.setItem("lankatransit_wallet_bookings", JSON.stringify(wallet));
   renderTicketWallet();
@@ -3003,7 +3120,7 @@ function renderTicketWallet() {
   const container = document.getElementById("wallet-passes-list");
   if (!container) return;
 
-  const wallet = JSON.parse(localStorage.getItem("lankatransit_wallet_bookings") || "[]");
+  const wallet = safeParseLocalArray("lankatransit_wallet_bookings");
   container.innerHTML = "";
 
   if (wallet.length === 0) {
@@ -3012,7 +3129,7 @@ function renderTicketWallet() {
     const localizedEmpty = (TRANSLATIONS[currentLanguage] && TRANSLATIONS[currentLanguage].wallet_empty) || "No saved passes found. Try booking a seat or importing a pass.";
     emptyState.innerHTML = `
       <i class="fa-solid fa-receipt"></i>
-      <p>${localizedEmpty}</p>
+      <p>${escapeHTML(localizedEmpty)}</p>
     `;
     container.appendChild(emptyState);
     return;
@@ -3021,7 +3138,8 @@ function renderTicketWallet() {
   const todayStr = new Date().toISOString().split('T')[0];
 
   wallet.forEach(ticket => {
-    const isPast = ticket.travel_date < todayStr;
+    if (!ticket || typeof ticket !== "object") return;
+    const isPast = String(ticket.travel_date || "") < todayStr;
     const item = document.createElement("div");
     item.className = `wallet-pass-item ${isPast ? 'past' : ''}`;
     
@@ -3030,21 +3148,24 @@ function renderTicketWallet() {
 
     const localizedOrigin = getLocalizedStationName(ticket.origin);
     const localizedDest = getLocalizedStationName(ticket.destination);
+    const seatsStr = Array.isArray(ticket.seats) ? ticket.seats.join(", ") : "";
+    const fareNum = Number(ticket.total_fare || 0);
+    const fareStr = Number.isFinite(fareNum) ? fareNum.toLocaleString() : "0";
 
     item.innerHTML = `
       <div class="pass-main-details">
         <span class="pass-route">
-          ${localizedOrigin} <i class="fa-solid fa-arrow-right" style="font-size: 10px; color: var(--primary-color);"></i> ${localizedDest}
+          ${escapeHTML(localizedOrigin)} <i class="fa-solid fa-arrow-right" style="font-size: 10px; color: var(--primary-color);"></i> ${escapeHTML(localizedDest)}
         </span>
         <span class="pass-meta">
-          <strong>${ticket.vehicle_name}</strong>
-          <span>Date: ${ticket.travel_date} | Seats: ${ticket.seats.join(", ")}</span>
-          <span style="font-family: monospace; font-size: 10px; opacity: 0.7;">Ref: ${ticket.id}</span>
+          <strong>${escapeHTML(ticket.vehicle_name)}</strong>
+          <span>Date: ${escapeHTML(ticket.travel_date)} | Seats: ${escapeHTML(seatsStr)}</span>
+          <span style="font-family: monospace; font-size: 10px; opacity: 0.7;">Ref: ${escapeHTML(ticket.id)}</span>
         </span>
       </div>
       <div class="pass-status-indicator">
         <span class="pass-status-badge ${badgeClass}">${statusLabel}</span>
-        <strong style="color: var(--primary-color); font-size: 12px;">Rs. ${ticket.total_fare.toLocaleString()}</strong>
+        <strong style="color: var(--primary-color); font-size: 12px;">Rs. ${escapeHTML(fareStr)}</strong>
       </div>
     `;
 
@@ -3079,14 +3200,15 @@ function renderAdminRouteStatuses() {
 
     const isSuspended = status === "Suspended";
 
+    const safeLine = escapeHTML(line);
     item.innerHTML = `
       <div class="route-meta">
-        <strong>${line}</strong>
-        <span>${routeDesc}</span>
+        <strong>${safeLine}</strong>
+        <span>${escapeHTML(routeDesc)}</span>
       </div>
       <div class="route-actions">
         <span class="badge-status ${isSuspended ? 'suspended' : 'active'}">${isSuspended ? 'Suspended' : 'Active'}</span>
-        <button class="btn-toggle-status ${isSuspended ? 'activate-btn' : 'suspend-btn'}" data-route="${line}">
+        <button class="btn-toggle-status ${isSuspended ? 'activate-btn' : 'suspend-btn'}" data-route="${safeLine}">
           ${isSuspended ? 'Activate' : 'Suspend'}
         </button>
       </div>
@@ -3156,16 +3278,18 @@ async function loadAdminDashboardData() {
         `;
       } else {
         bookings.forEach(b => {
+          const seatsStr = Array.isArray(b.seats) ? b.seats.join(", ") : "";
+          const fareStr = Number(b.total_fare || 0).toLocaleString();
           const tr = document.createElement("tr");
           tr.innerHTML = `
-            <td style="padding: 12px 8px; font-weight: 600;">${b.passenger_name}</td>
-            <td style="padding: 12px 8px; font-family: monospace; font-size: 11px; color: var(--text-muted);">${b.id}</td>
-            <td style="padding: 12px 8px;">${b.vehicle_name} (${b.origin} ➔ ${b.destination})</td>
-            <td style="padding: 12px 8px;">${b.travel_date}</td>
-            <td style="padding: 12px 8px; font-weight: 600;">${b.seats.join(", ")}</td>
-            <td style="padding: 12px 8px; color: var(--primary-color); font-weight: 700;">Rs. ${b.total_fare.toLocaleString()}</td>
+            <td style="padding: 12px 8px; font-weight: 600;">${escapeHTML(b.passenger_name)}</td>
+            <td style="padding: 12px 8px; font-family: monospace; font-size: 11px; color: var(--text-muted);">${escapeHTML(b.id)}</td>
+            <td style="padding: 12px 8px;">${escapeHTML(b.vehicle_name)} (${escapeHTML(b.origin)} ➔ ${escapeHTML(b.destination)})</td>
+            <td style="padding: 12px 8px;">${escapeHTML(b.travel_date)}</td>
+            <td style="padding: 12px 8px; font-weight: 600;">${escapeHTML(seatsStr)}</td>
+            <td style="padding: 12px 8px; color: var(--primary-color); font-weight: 700;">Rs. ${escapeHTML(fareStr)}</td>
             <td style="padding: 12px 8px;">
-              <button class="btn-cancel-sm" data-id="${b.id}">Cancel</button>
+              <button class="btn-cancel-sm" data-id="${escapeHTML(b.id)}">Cancel</button>
             </td>
           `;
 
@@ -3211,26 +3335,27 @@ function showToast(type, message) {
     document.body.appendChild(container);
   }
 
+  const safeType = sanitizeStatusType(type);
   const toast = document.createElement("div");
   toast.className = "toast-item";
 
   let iconHtml = '<i class="fa-solid fa-circle-info"></i>';
   let title = "System Update";
-  if (type === "alert") {
+  if (safeType === "alert") {
     iconHtml = '<i class="fa-solid fa-triangle-exclamation"></i>';
     title = "System Alert";
-  } else if (type === "delay") {
+  } else if (safeType === "delay") {
     iconHtml = '<i class="fa-solid fa-clock-rotate-left"></i>';
     title = "Delay Advisory";
   }
 
   toast.innerHTML = `
-    <div class="toast-icon ${type}">
+    <div class="toast-icon ${safeType}">
       ${iconHtml}
     </div>
     <div class="toast-content">
-      <span class="toast-title">${title}</span>
-      <span class="toast-msg">${message}</span>
+      <span class="toast-title">${escapeHTML(title)}</span>
+      <span class="toast-msg">${escapeHTML(message)}</span>
     </div>
   `;
 
@@ -3301,12 +3426,17 @@ async function exportBookingsToCSV() {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
   showToast("info", "Bookings exported to CSV successfully.");
 }
 
 function escapeCSV(val) {
   if (val === null || val === undefined) return "";
   let stringVal = String(val);
+  // Prevent CSV/spreadsheet formula injection
+  if (/^[=+\-@\t\r]/.test(stringVal)) {
+    stringVal = "'" + stringVal;
+  }
   if (stringVal.includes(',') || stringVal.includes('"') || stringVal.includes('\n') || stringVal.includes('\r')) {
     stringVal = '"' + stringVal.replace(/"/g, '""') + '"';
   }
@@ -3325,6 +3455,10 @@ function initAdminAuth() {
       const password = document.getElementById("login-password").value;
 
       if (!supabaseClient) {
+        if (!isLocalSimulationAllowed()) {
+          showToast("alert", "Authentication service unavailable. Please try again later.");
+          return;
+        }
         if (email === "operator@lankatransit.lk" && password === "operator123") {
           showToast("info", "Successfully signed in as operator (Simulation).");
           sessionStorage.setItem("simulationOperatorSession", email);
@@ -3362,7 +3496,9 @@ function initAdminAuth() {
     logoutBtn.addEventListener("click", async () => {
       if (!supabaseClient) {
         sessionStorage.removeItem("simulationOperatorSession");
-        showToast("info", "Successfully signed out (Simulation).");
+        if (isLocalSimulationAllowed()) {
+          showToast("info", "Successfully signed out (Simulation).");
+        }
         await checkAdminSession();
         return;
       }
@@ -3402,6 +3538,12 @@ async function checkAdminSession() {
   if (!authView || !dashboardView) return;
 
   if (!supabaseClient) {
+    if (!isLocalSimulationAllowed()) {
+      sessionStorage.removeItem("simulationOperatorSession");
+      authView.style.display = "block";
+      dashboardView.style.display = "none";
+      return;
+    }
     const simSession = sessionStorage.getItem("simulationOperatorSession");
     if (simSession) {
       authView.style.display = "none";
@@ -3421,24 +3563,23 @@ async function checkAdminSession() {
   }
 
   try {
-    const { data: { session }, error } = await supabaseClient.auth.getSession();
-    if (error) throw error;
-
-    if (session && session.user) {
-      authView.style.display = "none";
-      dashboardView.style.display = "flex";
-      if (emailSpan) {
-        emailSpan.innerText = session.user.email;
-      }
-      
-      // Load dashboard details only if on admin tab to avoid redundant queries
-      if (currentTab === "admin") {
-        renderAdminRouteStatuses();
-        await loadAdminDashboardData();
-      }
-    } else {
+    const { data: { user }, error } = await supabaseClient.auth.getUser();
+    if (error || !user) {
       authView.style.display = "block";
       dashboardView.style.display = "none";
+      return;
+    }
+
+    authView.style.display = "none";
+    dashboardView.style.display = "flex";
+    if (emailSpan) {
+      emailSpan.innerText = user.email || "";
+    }
+    
+    // Load dashboard details only if on admin tab to avoid redundant queries
+    if (currentTab === "admin") {
+      renderAdminRouteStatuses();
+      await loadAdminDashboardData();
     }
   } catch (err) {
     console.error("Error checking session:", err);
@@ -3742,16 +3883,18 @@ function loadSimulationAdminDashboardData() {
     } else {
       const sortedBookings = [...bookings].sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
       sortedBookings.forEach(b => {
+        const seatsStr = Array.isArray(b.seats) ? b.seats.join(", ") : "";
+        const fareStr = Number(b.total_fare || 0).toLocaleString();
         const tr = document.createElement("tr");
         tr.innerHTML = `
-          <td style="padding: 12px 8px; font-weight: 600;">${b.passenger_name}</td>
-          <td style="padding: 12px 8px; font-family: monospace; font-size: 11px; color: var(--text-muted);">${b.id}</td>
-          <td style="padding: 12px 8px;">${b.vehicle_name} (${b.origin} ➔ ${b.destination})</td>
-          <td style="padding: 12px 8px;">${b.travel_date}</td>
-          <td style="padding: 12px 8px; font-weight: 600;">${b.seats.join(", ")}</td>
-          <td style="padding: 12px 8px; font-weight: 700; color: var(--primary-color);">Rs. ${b.total_fare.toLocaleString()}</td>
+          <td style="padding: 12px 8px; font-weight: 600;">${escapeHTML(b.passenger_name)}</td>
+          <td style="padding: 12px 8px; font-family: monospace; font-size: 11px; color: var(--text-muted);">${escapeHTML(b.id)}</td>
+          <td style="padding: 12px 8px;">${escapeHTML(b.vehicle_name)} (${escapeHTML(b.origin)} ➔ ${escapeHTML(b.destination)})</td>
+          <td style="padding: 12px 8px;">${escapeHTML(b.travel_date)}</td>
+          <td style="padding: 12px 8px; font-weight: 600;">${escapeHTML(seatsStr)}</td>
+          <td style="padding: 12px 8px; font-weight: 700; color: var(--primary-color);">Rs. ${escapeHTML(fareStr)}</td>
           <td style="padding: 12px 8px;">
-            <button class="btn btn-outline btn-xs btn-cancel-sm" data-id="${b.id}" style="padding: 4px 8px; font-size: 10px; border-color: rgba(239,68,68,0.3); color: #ef4444; background: rgba(239,68,68,0.05);">Cancel</button>
+            <button class="btn btn-outline btn-xs btn-cancel-sm" data-id="${escapeHTML(b.id)}" style="padding: 4px 8px; font-size: 10px; border-color: rgba(239,68,68,0.3); color: #ef4444; background: rgba(239,68,68,0.05);">Cancel</button>
           </td>
         `;
         tbody.appendChild(tr);
@@ -3908,21 +4051,22 @@ function drawWeatherAlerts() {
       className: alert.colorClass
     });
     
+    const safeColor = isSafeHexColor(alert.color);
     const popupContent = `
       <div class="weather-popup-card">
         <div class="weather-popup-header">
-          <i class="fa-solid fa-cloud-bolt" style="color: ${alert.color}; font-size: 16px;"></i>
-          <span style="color: var(--text-main); font-weight: 700;">${alert.name}</span>
+          <i class="fa-solid fa-cloud-bolt" style="color: ${safeColor}; font-size: 16px;"></i>
+          <span style="color: var(--text-main); font-weight: 700;">${escapeHTML(alert.name)}</span>
         </div>
-        <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; color: ${alert.color}; letter-spacing: 0.5px; margin-top: -4px;">
-          ${alert.severity} Alert
+        <div style="font-size: 11px; font-weight: 800; text-transform: uppercase; color: ${safeColor}; letter-spacing: 0.5px; margin-top: -4px;">
+          ${escapeHTML(alert.severity)} Alert
         </div>
         <div class="weather-popup-body">
-          ${alert.desc}
+          ${escapeHTML(alert.desc)}
         </div>
         <div class="weather-popup-impact">
           <i class="fa-solid fa-triangle-exclamation" style="margin-top: 2px;"></i>
-          <div><strong>Transit Impact:</strong> ${alert.impact}</div>
+          <div><strong>Transit Impact:</strong> ${escapeHTML(alert.impact)}</div>
         </div>
       </div>
     `;
